@@ -290,9 +290,13 @@ class TelegramManager:
             self.client = None
 
         client = await self._ensure_client(api_id, api_hash.strip())
-        if await client.is_user_authorized():
-            await self.ensure_vault_channel()
-            return {"status": "authorized"}
+        try:
+            if await client.is_user_authorized():
+                await self.ensure_vault_channel()
+                return {"status": "authorized"}
+        except Exception:
+            await self.logout()
+            client = await self._ensure_client(api_id, api_hash.strip())
 
         sent = await client.send_code_request(phone.strip())
         self._pending_phone = phone.strip()
@@ -326,11 +330,22 @@ class TelegramManager:
                 await self.client.log_out()
             except Exception:
                 pass
+            try:
+                await self.client.disconnect()
+            except Exception:
+                pass
+            try:
+                self.client.session.close()
+            except Exception:
+                pass
             self.client = None
         for suffix in (".session", ".session-journal"):
             p = Path(SESSION_PATH + suffix)
             if p.exists():
-                p.unlink(missing_ok=True)
+                try:
+                    p.unlink(missing_ok=True)
+                except Exception:
+                    pass
         db.set_setting("vault_channel_id", "")
 
     async def ensure_vault_channel(self) -> int:
