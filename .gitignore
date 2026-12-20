@@ -7,6 +7,7 @@ backend/data/
 *.session-journal
 *.db
 *.log
+.env*
 
 # Flutter / Dart build artifacts
 app/.dart_tool/

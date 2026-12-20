@@ -281,7 +281,7 @@ async def list_albums():
 async def create_album(req: CreateAlbumRequest):
     if not req.title.strip():
         raise HTTPException(status_code=400, detail="Album title is required")
-    return db.create_album(
+    res = db.create_album(
         title=req.title,
         subtitle=req.subtitle,
         event_date=req.event_date,
@@ -289,6 +289,8 @@ async def create_album(req: CreateAlbumRequest):
         share_pin=req.share_pin,
         allow_download=req.allow_download,
     )
+    tg_manager.schedule_db_backup()
+    return res
 
 
 @app.get("/api/albums/{album_id}")
@@ -311,12 +313,14 @@ async def update_album(album_id: int, req: UpdateAlbumRequest):
     album = db.update_album(album_id, fields)
     if not album:
         raise HTTPException(status_code=404, detail="Album not found")
+    tg_manager.schedule_db_backup()
     return album
 
 
 @app.delete("/api/albums/{album_id}")
 async def delete_album(album_id: int):
     db.delete_album(album_id)
+    tg_manager.schedule_db_backup()
     return {"ok": True}
 
 
@@ -324,7 +328,9 @@ async def delete_album(album_id: int):
 async def create_set(album_id: int, req: CreateSetRequest):
     if not req.name.strip():
         raise HTTPException(status_code=400, detail="Set name is required")
-    return db.create_album_set(album_id, req.name)
+    res = db.create_album_set(album_id, req.name)
+    tg_manager.schedule_db_backup()
+    return res
 
 
 # ── Media & Uploads ───────────────────────────────────────────────────────────
@@ -591,6 +597,7 @@ async def toggle_media_favorite(item_id: int):
     updated = db.toggle_favorite(item_id, client=False)
     if not updated:
         raise HTTPException(status_code=404, detail="Media not found")
+    tg_manager.schedule_db_backup()
     return updated
 
 
@@ -607,6 +614,7 @@ async def delete_media(item_id: int):
         if p and Path(p).exists():
             Path(p).unlink(missing_ok=True)
     db.delete_media_item(item_id)
+    tg_manager.schedule_db_backup()
     return {"ok": True}
 
 
