@@ -1,0 +1,18 @@
+# Python & Backend secrets/data
+backend/.venv/
+backend/__pycache__/
+backend/bin/
+backend/data/
+*.session
+*.session-journal
+*.db
+*.log
+
+# Flutter / Dart build artifacts
+app/.dart_tool/
+app/build/
+app/.flutter-plugins*
+app/windows/flutter/ephemeral/
+
+# Cloned third-party repo
+OpenJarvis/

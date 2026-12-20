@@ -1,0 +1,8 @@
+services:
+  - type: web
+    name: teledrive-studio
+    runtime: docker
+    plan: free
+    envVars:
+      - key: TELEDRIVE_PORT
+        value: 8765
