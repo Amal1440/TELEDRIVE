@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel
 
@@ -48,6 +49,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="TeleDrive Studio Backend", lifespan=lifespan)
 
+app.add_middleware(GZipMiddleware, minimum_size=500)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -446,7 +448,11 @@ async def get_thumbnail(item_id: int):
     resolved = await tg_manager.ensure_thumbnail(item)
     if resolved and resolved.exists():
         media_type = "image/webp" if resolved.suffix.lower() == ".webp" else (item.get("mime_type") or "image/jpeg")
-        return FileResponse(resolved, media_type=media_type)
+        return FileResponse(
+            resolved,
+            media_type=media_type,
+            headers={"Cache-Control": "public, max-age=31536000, immutable"},
+        )
     raise HTTPException(status_code=404, detail="Thumbnail not available")
 
 

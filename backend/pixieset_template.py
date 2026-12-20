@@ -19,7 +19,7 @@ def render_pixieset_gallery(
     disable_right_click = bool(album.get("disable_right_click", 0))
     sets = album.get("sets") or []
 
-    cover_url = f"/api/media/{cover_id}/stream" if cover_id else ""
+    cover_url = f"/api/media/{cover_id}/thumb" if cover_id else ""
 
     if not unlocked:
         err_html = '<p class="pin-error">Incorrect PIN. Please try again.</p>' if pin_error else ""
@@ -322,7 +322,7 @@ def render_pixieset_gallery(
 </head>
 <body>
   <section class="cover">
-    {f'<img class="cover__image" src="{cover_url}" alt="{title}" />' if cover_url else ''}
+    {f'<img class="cover__image" src="{cover_url}" alt="{title}" fetchpriority="high" decoding="async" />' if cover_url else ''}
     <div class="cover__overlay"></div>
     <div class="cover__hero">
       {f'<div class="cover__date">{event_date}</div>' if event_date else ''}
@@ -580,7 +580,7 @@ def render_pixieset_gallery(
               <div class="card ${{isSel ? 'selected' : ''}}" style="width:${{cellW}}px; height:${{row.height}}px; flex-grow:${{row.items.length > 1 ? 1 : 0}};" onclick="${{selectMode ? `toggleSelectItem(${{it.id}})` : `openLightbox(${{cell.idx}})`}}">
                 ${{selectMode ? `<span class="select-check">${{isSel ? '✓' : ''}}</span>` : ''}}
                 ${{it.media_type === 'video' ? `<span class="video-badge">▶ ${{formatDuration(it.duration_sec) || 'VIDEO'}}</span>` : ''}}
-                <img src="${{it.thumb_url}}" loading="lazy" alt="${{it.filename}}" onerror="this.src='${{it.stream_url}}'" />
+                <img src="${{it.thumb_url}}" loading="lazy" decoding="async" alt="${{it.filename}}" onerror="this.src='${{it.stream_url}}'" />
                 <div class="card-overlay">
                   <button class="icon-btn ${{it.client_favorite ? 'fav' : ''}}" title="Favorite" onclick="event.stopPropagation(); toggleFav(${{it.id}})">
                     ${{it.client_favorite ? '♥' : '♡'}}
@@ -658,7 +658,13 @@ def render_pixieset_gallery(
       if (it.media_type === 'video') {{
         stage.innerHTML = `<video src="${{it.stream_url}}" controls autoplay playsinline></video>`;
       }} else {{
-        stage.innerHTML = `<img src="${{it.stream_url}}" alt="${{it.filename}}" />`;
+        stage.innerHTML = `<img id="lb-img" src="${{it.thumb_url}}" alt="${{it.filename}}" decoding="async" />`;
+        const hiRes = new Image();
+        hiRes.onload = () => {{
+          const el = document.getElementById('lb-img');
+          if (el && filtered[lbIdx] && filtered[lbIdx].id === it.id) el.src = it.stream_url;
+        }};
+        hiRes.src = it.stream_url;
       }}
     }}
 
