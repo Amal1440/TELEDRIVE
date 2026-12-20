@@ -109,9 +109,58 @@ def get_lan_ip() -> str:
         return "127.0.0.1"
 
 
+@app.get("/", response_class=HTMLResponse)
+async def gallery_homepage():
+    import html as _html
+    albums = [a for a in db.list_albums() if a.get("is_public", 1)]
+    cards = []
+    for a in albums:
+        slug = _html.escape(a["share_slug"])
+        title = _html.escape(a["title"])
+        subtitle = _html.escape(a.get("subtitle") or "")
+        date = _html.escape(a.get("event_date") or "")
+        cover_id = a.get("cover_item_id")
+        cover_html = (
+            f'<img src="/api/media/{cover_id}/thumb" alt="{title}" loading="lazy" />'
+            if cover_id
+            else '<div class="no-cover">No Cover</div>'
+        )
+        cards.append(
+            f'<a class="card" href="/gallery/{slug}">'
+            f'<div class="thumb">{cover_html}</div>'
+            f'<div class="meta"><h2>{title}</h2>'
+            f'{"<p>" + subtitle + "</p>" if subtitle else ""}'
+            f'{"<span>" + date + "</span>" if date else ""}</div></a>'
+        )
+    grid = "".join(cards) if cards else '<p class="empty">No public galleries yet.</p>'
+    page = f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TeleDrive Studio — Galleries</title>
+<style>
+body{{margin:0;font-family:Georgia,serif;background:#faf9f7;color:#1d1d1b;padding:48px 24px}}
+.wrap{{max-width:1100px;margin:0 auto}}
+h1{{font-weight:400;letter-spacing:.08em;text-transform:uppercase;font-size:22px;margin:0 0 8px}}
+.sub{{color:#6b6a65;font-family:system-ui,sans-serif;font-size:14px;margin:0 0 36px}}
+.grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:24px}}
+.card{{text-decoration:none;color:inherit;background:#fff;border:1px solid #eceae4;overflow:hidden;transition:transform .2s}}
+.card:hover{{transform:translateY(-3px)}}
+.thumb{{aspect-ratio:4/3;background:#efede8;overflow:hidden;display:flex;align-items:center;justify-content:center}}
+.thumb img{{width:100%;height:100%;object-fit:cover}}
+.no-cover{{color:#999;font-family:system-ui,sans-serif;font-size:13px}}
+.meta{{padding:16px}}.meta h2{{margin:0 0 4px;font-size:18px;font-weight:400}}
+.meta p{{margin:0 0 6px;color:#6b6a65;font-family:system-ui,sans-serif;font-size:13px}}
+.meta span{{color:#9a9890;font-family:system-ui,sans-serif;font-size:12px}}
+.empty{{color:#6b6a65;font-family:system-ui,sans-serif}}
+</style></head><body><div class="wrap">
+<h1>TeleDrive Studio</h1><p class="sub">Client Galleries</p>
+<div class="grid">{grid}</div></div></body></html>"""
+    return HTMLResponse(page)
+
+
 @app.get("/api/health")
 async def health():
-    return {"ok": True, "port": PORT}
+    tg_ok = bool(tg_manager.client and tg_manager.client.is_connected())
+    return {"ok": True, "port": PORT, "telegram_connected": tg_ok, "albums": len(db.list_albums())}
 
 
 @app.get("/api/network-info")
@@ -168,6 +217,7 @@ async def import_sync_bundle(file: UploadFile = File(...)):
             with open(dest, "wb") as out:
                 out.write(zf.read(member))
     await tg_manager.init_if_configured()
+    tg_manager.schedule_db_backup(delay_sec=2.0)
     return {"ok": True}
 
 
@@ -387,12 +437,10 @@ async def get_thumbnail(item_id: int):
     item = db.get_media_item(item_id)
     if not item:
         raise HTTPException(status_code=404, detail="Media not found")
-    thumb = item.get("thumb_path") or ""
-    if thumb and Path(thumb).exists():
-        return FileResponse(thumb, media_type="image/webp")
-    local = item.get("local_path") or ""
-    if local and Path(local).exists() and item.get("media_type") == "photo":
-        return FileResponse(local, media_type=item.get("mime_type") or "image/jpeg")
+    resolved = await tg_manager.ensure_thumbnail(item)
+    if resolved and resolved.exists():
+        media_type = "image/webp" if resolved.suffix.lower() == ".webp" else (item.get("mime_type") or "image/jpeg")
+        return FileResponse(resolved, media_type=media_type)
     raise HTTPException(status_code=404, detail="Thumbnail not available")
 
 
@@ -601,7 +649,9 @@ async def client_toggle_favorite(slug: str, item_id: int):
     item = db.get_media_item(item_id)
     if not item or item["album_id"] != album["id"]:
         raise HTTPException(status_code=404, detail="Item not found in gallery")
-    return db.toggle_favorite(item_id, client=True)
+    res = db.toggle_favorite(item_id, client=True)
+    tg_manager.schedule_db_backup(delay_sec=5.0)
+    return res
 
 
 if __name__ == "__main__":

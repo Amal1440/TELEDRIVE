@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import io
 import json
 import logging
 import mimetypes
@@ -6,6 +8,7 @@ import os
 import shutil
 import subprocess
 import uuid
+import zipfile
 from pathlib import Path
 from typing import Any, AsyncGenerator, Callable, Dict, Optional, Tuple
 
@@ -115,15 +118,115 @@ class TelegramManager:
         self._pending_phone: Optional[str] = None
         self._pending_hash: Optional[str] = None
         self.upload_tasks: Dict[str, Dict[str, Any]] = {}
+        self._backup_task: Optional[asyncio.Task] = None
+
+    def bootstrap_from_env(self) -> None:
+        """Restore Telegram session and settings from environment variables if missing locally."""
+        db.ensure_dirs()
+        session_b64 = os.environ.get("TELEDRIVE_SESSION_B64", "").strip()
+        session_file = Path(SESSION_PATH + ".session")
+        if session_b64 and not session_file.exists():
+            try:
+                session_file.write_bytes(base64.b64decode(session_b64))
+                logger.info("Restored Telegram session from TELEDRIVE_SESSION_B64")
+            except Exception as e:
+                logger.warning("Failed to decode TELEDRIVE_SESSION_B64: %s", e)
+
+        env_map = {
+            "api_id": "TELEDRIVE_API_ID",
+            "api_hash": "TELEDRIVE_API_HASH",
+            "vault_channel_id": "TELEDRIVE_VAULT_CHANNEL_ID",
+        }
+        for db_key, env_key in env_map.items():
+            val = os.environ.get(env_key, "").strip()
+            if val and not db.get_setting(db_key):
+                db.set_setting(db_key, val)
 
     async def init_if_configured(self) -> None:
+        self.bootstrap_from_env()
         api_id = db.get_setting("api_id")
         api_hash = db.get_setting("api_hash")
         if api_id and api_hash:
             try:
-                await self._ensure_client(int(api_id), api_hash)
-            except Exception:
-                pass
+                client = await self._ensure_client(int(api_id), api_hash)
+                if await client.is_user_authorized() and not db.list_albums():
+                    await self.restore_db_from_telegram()
+            except Exception as e:
+                logger.warning("init_if_configured error: %s", e)
+
+    async def restore_db_from_telegram(self) -> bool:
+        """Restore drive.db and thumbnails from the latest #teledrive_db_backup in Saved Messages."""
+        if not self.client or not await self.client.is_user_authorized():
+            return False
+        try:
+            async for msg in self.client.iter_messages("me", search="#teledrive_db_backup", limit=5):
+                if msg.document:
+                    raw = await self.client.download_media(msg, file=bytes)
+                    if not raw:
+                        continue
+                    with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
+                        for member in zf.infolist():
+                            if member.is_dir():
+                                continue
+                            rel = Path(member.filename)
+                            if rel.is_absolute() or ".." in rel.parts:
+                                continue
+                            dest = db.DATA_DIR / rel
+                            dest.parent.mkdir(parents=True, exist_ok=True)
+                            dest.write_bytes(zf.read(member))
+                    logger.info("Restored drive.db and thumbnails from Telegram Saved Messages backup")
+                    return True
+        except Exception as e:
+            logger.warning("restore_db_from_telegram failed: %s", e)
+        return False
+
+    async def backup_db_to_telegram(self) -> bool:
+        """Back up drive.db and thumbnails to Telegram Saved Messages so Render restarts keep all data."""
+        if not self.client or not await self.client.is_user_authorized():
+            return False
+        try:
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+                if db.DB_PATH.exists():
+                    zf.write(db.DB_PATH, arcname="drive.db")
+                if db.THUMBS_DIR.exists():
+                    for tf in db.THUMBS_DIR.iterdir():
+                        if tf.is_file():
+                            zf.write(tf, arcname=f"thumbs/{tf.name}")
+            buf.seek(0)
+            buf.name = "teledrive_db_backup.zip"
+
+            old_ids = []
+            async for msg in self.client.iter_messages("me", search="#teledrive_db_backup", limit=10):
+                old_ids.append(msg.id)
+
+            await self.client.send_file(
+                "me",
+                buf,
+                caption="#teledrive_db_backup",
+                force_document=True,
+            )
+            if old_ids:
+                await self.client.delete_messages("me", old_ids)
+            logger.info("Backed up drive.db + thumbnails to Telegram Saved Messages")
+            return True
+        except Exception as e:
+            logger.warning("backup_db_to_telegram failed: %s", e)
+            return False
+
+    def schedule_db_backup(self, delay_sec: float = 5.0) -> None:
+        """Debounced background backup of drive.db + thumbnails to Telegram."""
+        if self._backup_task and not self._backup_task.done():
+            self._backup_task.cancel()
+
+        async def _delayed():
+            await asyncio.sleep(delay_sec)
+            await self.backup_db_to_telegram()
+
+        try:
+            self._backup_task = asyncio.create_task(_delayed())
+        except RuntimeError:
+            pass
 
     async def _ensure_client(self, api_id: int, api_hash: str) -> TelegramClient:
         async with self._lock:
@@ -360,6 +463,57 @@ class TelegramManager:
         except Exception:
             pass
 
+    async def ensure_thumbnail(self, item: Dict[str, Any]) -> Optional[Path]:
+        """Resolve thumbnail cross-platform or generate/cache it from Telegram if missing."""
+        thumb = item.get("thumb_path") or ""
+        if thumb:
+            p = Path(thumb)
+            if p.exists():
+                return p
+            # Handle Windows paths stored in drive.db when running on Linux (Render)
+            alt = db.THUMBS_DIR / Path(thumb.replace("\\", "/")).name
+            if alt.exists():
+                return alt
+
+        local = item.get("local_path") or ""
+        if local:
+            lp = Path(local)
+            if lp.exists() and item.get("media_type") == "photo":
+                return lp
+
+        chat_id = item.get("telegram_chat_id")
+        msg_id = item.get("telegram_message_id")
+        if not chat_id or not msg_id:
+            return None
+
+        if not self.client:
+            await self.init_if_configured()
+        if not self.client or not await self.client.is_user_authorized():
+            return None
+
+        try:
+            entity = await self.client.get_entity(chat_id)
+            msg = await self.client.get_messages(entity, ids=msg_id)
+            if not msg or not msg.media:
+                return None
+
+            db.ensure_dirs()
+            ext = Path(item.get("filename") or "file.bin").suffix or ".bin"
+            cache_file = db.CACHE_DIR / f"tg_{item['id']}{ext}"
+            if not cache_file.exists():
+                await self.client.download_media(msg.media, file=str(cache_file))
+            if cache_file.exists():
+                thumb_path, _, _, _ = generate_thumbnail(
+                    cache_file, item.get("media_type") or "photo", f"tg_{item['id']}"
+                )
+                if thumb_path and Path(thumb_path).exists():
+                    return Path(thumb_path)
+                if item.get("media_type") == "photo":
+                    return cache_file
+        except Exception as e:
+            logger.warning("ensure_thumbnail failed for item %s: %s", item.get("id"), e)
+        return None
+
     async def stream_media_chunks(
         self,
         item: Dict[str, Any],
@@ -383,6 +537,8 @@ class TelegramManager:
 
         chat_id = item.get("telegram_chat_id")
         msg_id = item.get("telegram_message_id")
+        if not self.client:
+            await self.init_if_configured()
         if not chat_id or not msg_id or not self.client:
             raise FileNotFoundError("Media is neither cached locally nor linked to Telegram.")
 

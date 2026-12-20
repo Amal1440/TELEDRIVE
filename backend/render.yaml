@@ -3,6 +3,16 @@ services:
     name: teledrive-studio
     runtime: docker
     plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
     envVars:
       - key: TELEDRIVE_PORT
-        value: 8765
+        value: "8765"
+      - key: TELEDRIVE_API_ID
+        sync: false
+      - key: TELEDRIVE_API_HASH
+        sync: false
+      - key: TELEDRIVE_VAULT_CHANNEL_ID
+        sync: false
+      - key: TELEDRIVE_SESSION_B64
+        sync: false
