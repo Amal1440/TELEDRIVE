@@ -687,7 +687,11 @@ def render_pixieset_gallery(
       if (window.scrollY > 500) btn.classList.add('show');
       else btn.classList.remove('show');
     }});
-    window.addEventListener('resize', () => renderGrid());
+    let resizeTimer = null;
+    window.addEventListener('resize', () => {{
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => renderGrid(), 120);
+    }});
     document.addEventListener('keydown', (e) => {{
       if (!document.getElementById('lightbox').classList.contains('open')) return;
       if (e.key === 'Escape') closeLightbox();

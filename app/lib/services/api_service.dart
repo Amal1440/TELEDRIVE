@@ -79,8 +79,8 @@ class ApiService {
   }
 
   Future<bool> _doEnsureBackendRunning() async {
+    if (isRemote) return true;
     if (await isHealthy()) return true;
-    if (isRemote) return false;
 
     // Locate backend folder relative to workspace or executable
     final candidates = [

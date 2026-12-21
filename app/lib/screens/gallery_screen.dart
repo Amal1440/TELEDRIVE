@@ -616,14 +616,22 @@ class _GalleryScreenState extends State<GalleryScreen> {
   Future<void> _openShareDialog() async {
     if (_selectedAlbum == null) return;
     final album = _selectedAlbum!;
-    final net = await widget.api.getNetworkInfo();
-    final lanLink = '${net['lan_url']}/gallery/${album.shareSlug}';
-    final tunnelInfo = net['tunnel'] as Map<String, dynamic>?;
-    String? publicBase = tunnelInfo?['public_url'];
-    String? altBase = tunnelInfo?['alt_url'];
-    bool startingTunnel = publicBase == null;
+    String? publicBase = widget.api.isRemote ? widget.api.baseUrl : null;
+    String? altBase;
+    String lanLink = '';
+    bool startingTunnel = !widget.api.isRemote;
     bool startingAlt = false;
-    String? tunnelErr = tunnelInfo?['error'];
+    String? tunnelErr;
+
+    if (!widget.api.isRemote) {
+      final net = await widget.api.getNetworkInfo();
+      lanLink = '${net['lan_url']}/gallery/${album.shareSlug}';
+      final tunnelInfo = net['tunnel'] as Map<String, dynamic>?;
+      publicBase = tunnelInfo?['public_url'];
+      altBase = tunnelInfo?['alt_url'];
+      startingTunnel = publicBase == null;
+      tunnelErr = tunnelInfo?['error'];
+    }
 
     final pinCtrl = TextEditingController(text: album.sharePin);
     bool allowDownload = album.allowDownload;
@@ -749,7 +757,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
                     ),
                     const SizedBox(height: 4),
                   ],
-                  _linkBox('Same Wi-Fi Only URL', lanLink, ctx),
+                  if (lanLink.isNotEmpty) _linkBox('Same Wi-Fi Only URL', lanLink, ctx),
                   const SizedBox(height: 16),
                   TextField(
                     controller: pinCtrl,
