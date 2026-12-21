@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Stre
 from pydantic import BaseModel
 
 import db
+from gdrive_service import gdrive_manager
 from pixieset_template import render_pixieset_gallery
 from telegram_service import tg_manager
 from tunnel_service import tunnel_manager
@@ -187,7 +188,7 @@ async def network_info(request: Request):
 async def export_sync_bundle():
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        for fname in ("drive.db", "tele_drive.session"):
+        for fname in ("drive.db", "tele_drive.session", "gdrive_credentials.json", "gdrive_token.json"):
             p = db.DATA_DIR / fname
             if p.exists():
                 zf.write(p, arcname=fname)
@@ -269,6 +270,34 @@ async def telegram_verify(req: VerifyRequest):
 @app.post("/api/telegram/logout")
 async def telegram_logout():
     await tg_manager.logout()
+    return {"ok": True}
+
+
+# ── Google Drive Thumbnail Storage ────────────────────────────────────────────
+
+class GDriveConnectRequest(BaseModel):
+    client_secrets_json: Optional[str] = None
+
+
+@app.get("/api/gdrive/status")
+async def gdrive_status():
+    return {
+        "connected": gdrive_manager.is_connected(),
+        "has_credentials": gdrive_manager.has_client_secrets(),
+    }
+
+
+@app.post("/api/gdrive/connect")
+async def gdrive_connect(req: GDriveConnectRequest):
+    try:
+        return await asyncio.to_thread(gdrive_manager.connect_interactive, req.client_secrets_json)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/gdrive/disconnect")
+async def gdrive_disconnect():
+    gdrive_manager.disconnect()
     return {"ok": True}
 
 
@@ -445,6 +474,24 @@ async def get_thumbnail(item_id: int):
     item = db.get_media_item(item_id)
     if not item:
         raise HTTPException(status_code=404, detail="Media not found")
+    thumb = item.get("thumb_path") or ""
+    if thumb and Path(thumb).exists():
+        return FileResponse(
+            thumb,
+            media_type="image/webp",
+            headers={"Cache-Control": "public, max-age=31536000, immutable"},
+        )
+    gd_id = item.get("gdrive_thumb_id") or ""
+    if gd_id and gdrive_manager.is_connected():
+        db.ensure_dirs()
+        dest = db.THUMBS_DIR / f"gd_{item_id}.webp"
+        ok = await asyncio.to_thread(gdrive_manager.download_thumbnail_to_cache, gd_id, dest)
+        if ok and dest.exists():
+            return FileResponse(
+                dest,
+                media_type="image/webp",
+                headers={"Cache-Control": "public, max-age=31536000, immutable"},
+            )
     resolved = await tg_manager.ensure_thumbnail(item)
     if resolved and resolved.exists():
         media_type = "image/webp" if resolved.suffix.lower() == ".webp" else (item.get("mime_type") or "image/jpeg")
@@ -615,6 +662,9 @@ async def delete_media(item_id: int):
     await tg_manager.delete_from_telegram(
         item.get("telegram_chat_id"), item.get("telegram_message_id")
     )
+    gd_id = item.get("gdrive_thumb_id") or ""
+    if gd_id:
+        await asyncio.to_thread(gdrive_manager.delete_thumbnail, gd_id)
     for path_key in ("thumb_path", "local_path"):
         p = item.get(path_key) or ""
         if p and Path(p).exists():

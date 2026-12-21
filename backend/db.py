@@ -75,6 +75,7 @@ def init_db() -> None:
                 telegram_chat_id INTEGER DEFAULT NULL,
                 telegram_message_id INTEGER DEFAULT NULL,
                 thumb_path TEXT DEFAULT '',
+                gdrive_thumb_id TEXT DEFAULT '',
                 local_path TEXT DEFAULT '',
                 is_favorite INTEGER DEFAULT 0,
                 client_favorite INTEGER DEFAULT 0,
@@ -88,6 +89,7 @@ def init_db() -> None:
         for col_sql in (
             "ALTER TABLE albums ADD COLUMN disable_right_click INTEGER DEFAULT 0",
             "ALTER TABLE albums ADD COLUMN view_count INTEGER DEFAULT 0",
+            "ALTER TABLE media_items ADD COLUMN gdrive_thumb_id TEXT DEFAULT ''",
         ):
             try:
                 conn.execute(col_sql)
@@ -123,6 +125,7 @@ def set_setting(key: str, value: str) -> None:
         for col_sql in (
             "ALTER TABLE albums ADD COLUMN disable_right_click INTEGER DEFAULT 0",
             "ALTER TABLE albums ADD COLUMN view_count INTEGER DEFAULT 0",
+            "ALTER TABLE media_items ADD COLUMN gdrive_thumb_id TEXT DEFAULT ''",
         ):
             try:
                 conn.execute(col_sql)
@@ -238,6 +241,7 @@ def create_album(
         for col_sql in (
             "ALTER TABLE albums ADD COLUMN disable_right_click INTEGER DEFAULT 0",
             "ALTER TABLE albums ADD COLUMN view_count INTEGER DEFAULT 0",
+            "ALTER TABLE media_items ADD COLUMN gdrive_thumb_id TEXT DEFAULT ''",
         ):
             try:
                 conn.execute(col_sql)
@@ -274,6 +278,7 @@ def update_album(album_id: int, fields: Dict[str, Any]) -> Optional[Dict[str, An
         for col_sql in (
             "ALTER TABLE albums ADD COLUMN disable_right_click INTEGER DEFAULT 0",
             "ALTER TABLE albums ADD COLUMN view_count INTEGER DEFAULT 0",
+            "ALTER TABLE media_items ADD COLUMN gdrive_thumb_id TEXT DEFAULT ''",
         ):
             try:
                 conn.execute(col_sql)
@@ -302,6 +307,7 @@ def delete_album(album_id: int) -> None:
         for col_sql in (
             "ALTER TABLE albums ADD COLUMN disable_right_click INTEGER DEFAULT 0",
             "ALTER TABLE albums ADD COLUMN view_count INTEGER DEFAULT 0",
+            "ALTER TABLE media_items ADD COLUMN gdrive_thumb_id TEXT DEFAULT ''",
         ):
             try:
                 conn.execute(col_sql)
@@ -344,6 +350,7 @@ def add_media_item(
     telegram_chat_id: Optional[int] = None,
     telegram_message_id: Optional[int] = None,
     thumb_path: str = "",
+    gdrive_thumb_id: str = "",
     local_path: str = "",
 ) -> Dict[str, Any]:
     conn = get_conn()
@@ -353,8 +360,8 @@ def add_media_item(
             INSERT INTO media_items (
                 album_id, set_id, filename, mime_type, media_type, size_bytes,
                 width, height, duration_sec, telegram_chat_id, telegram_message_id,
-                thumb_path, local_path, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                thumb_path, gdrive_thumb_id, local_path, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 album_id,
@@ -369,6 +376,7 @@ def add_media_item(
                 telegram_chat_id,
                 telegram_message_id,
                 thumb_path,
+                gdrive_thumb_id,
                 local_path,
                 now_iso(),
             ),
@@ -433,6 +441,7 @@ def delete_media_item(item_id: int) -> None:
         for col_sql in (
             "ALTER TABLE albums ADD COLUMN disable_right_click INTEGER DEFAULT 0",
             "ALTER TABLE albums ADD COLUMN view_count INTEGER DEFAULT 0",
+            "ALTER TABLE media_items ADD COLUMN gdrive_thumb_id TEXT DEFAULT ''",
         ):
             try:
                 conn.execute(col_sql)

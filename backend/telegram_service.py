@@ -19,6 +19,7 @@ from telethon.tl.functions.channels import CreateChannelRequest
 from telethon.tl.types import Channel
 
 import db
+from gdrive_service import gdrive_manager
 
 logger = logging.getLogger("teledrive")
 
@@ -408,6 +409,17 @@ class TelegramManager:
             generate_thumbnail, file_path, media_type, item_uuid
         )
 
+        gdrive_thumb_id = ""
+        if thumb_path and gdrive_manager.is_connected():
+            try:
+                gdrive_thumb_id = await asyncio.to_thread(
+                    gdrive_manager.upload_thumbnail,
+                    Path(thumb_path),
+                    f"{album_id}_{item_uuid}.webp",
+                )
+            except Exception as e:
+                logger.warning("Google Drive thumbnail upload skipped: %s", e)
+
         # Copy to local cache so immediate Pixieset viewing works even before/during cloud sync
         cached_path = db.CACHE_DIR / f"{item_uuid}_{filename}"
         await asyncio.to_thread(shutil.copy2, file_path, cached_path)
@@ -460,6 +472,7 @@ class TelegramManager:
             telegram_chat_id=chat_id,
             telegram_message_id=message_id,
             thumb_path=thumb_path,
+            gdrive_thumb_id=gdrive_thumb_id,
             local_path=str(cached_path),
         )
 

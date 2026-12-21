@@ -167,6 +167,28 @@ class ApiService {
     _check(res);
   }
 
+  Future<Map<String, dynamic>> getGDriveStatus() async {
+    final res = await http.get(Uri.parse('$baseUrl/api/gdrive/status'));
+    _check(res);
+    return jsonDecode(res.body);
+  }
+
+  Future<Map<String, dynamic>> connectGDrive({String? clientSecretsJson}) async {
+    await ensureBackendRunning();
+    final res = await http.post(
+      Uri.parse('$baseUrl/api/gdrive/connect'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'client_secrets_json': clientSecretsJson}),
+    );
+    _check(res);
+    return jsonDecode(res.body);
+  }
+
+  Future<void> disconnectGDrive() async {
+    final res = await http.post(Uri.parse('$baseUrl/api/gdrive/disconnect'));
+    _check(res);
+  }
+
   Future<List<Album>> listAlbums() async {
     final res = await http.get(Uri.parse('$baseUrl/api/albums'));
     _check(res);

@@ -34,6 +34,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
   bool _loading = true;
   bool _isDragging = false;
   bool _isPolling = false;
+  bool _gdConnected = false;
   String? _error;
   Timer? _uploadPoller;
 
@@ -72,6 +73,9 @@ class _GalleryScreenState extends State<GalleryScreen> {
       // Load Telegram status asynchronously so the gallery appears immediately
       widget.api.getTelegramStatus().then((status) {
         if (mounted) setState(() => _tgStatus = status);
+      }).catchError((_) {});
+      widget.api.getGDriveStatus().then((gd) {
+        if (mounted) setState(() => _gdConnected = gd['connected'] == true);
       }).catchError((_) {});
 
       var albums = await widget.api.listAlbums();
@@ -395,6 +399,119 @@ class _GalleryScreenState extends State<GalleryScreen> {
             child: const Text('ADD'),
           ),
         ],
+      ),
+    );
+  }
+
+  Future<void> _openGDriveDialog() async {
+    final jsonCtrl = TextEditingController();
+    bool busy = false;
+    String? msg;
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => AlertDialog(
+          backgroundColor: Colors.white,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+          title: Text(
+            'Google Drive Thumbnails',
+            style: GoogleFonts.cormorantGaramond(fontSize: 28, fontWeight: FontWeight.w500),
+          ),
+          content: SizedBox(
+            width: 480,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Store lightweight ~40 KB thumbnails in your free 15 GB Google Drive for fast gallery loading, while full-resolution originals stay in your unlimited Telegram Vault.',
+                  style: GoogleFonts.montserrat(fontSize: 12, color: const Color(0xFF6E6962), height: 1.5),
+                ),
+                const SizedBox(height: 14),
+                if (_gdConnected) ...[
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    color: const Color(0xFFFAF9F7),
+                    child: Text(
+                      'Connected! New uploads automatically save thumbnails to "TeleDrive Thumbnails" on your Google Drive.',
+                      style: GoogleFonts.montserrat(fontSize: 12, color: const Color(0xFF2E7D32)),
+                    ),
+                  ),
+                ] else ...[
+                  Text(
+                    'Paste your Google Cloud OAuth Desktop Client JSON (from console.cloud.google.com → APIs & Services → Credentials):',
+                    style: GoogleFonts.montserrat(fontSize: 11, color: const Color(0xFF7C776F)),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: jsonCtrl,
+                    maxLines: 4,
+                    decoration: const InputDecoration(
+                      hintText: '{"installed":{"client_id":"...","client_secret":"..."}}',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ],
+                if (msg != null) ...[
+                  const SizedBox(height: 10),
+                  Text(msg!, style: GoogleFonts.montserrat(fontSize: 11, color: Colors.redAccent)),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            if (_gdConnected)
+              TextButton(
+                onPressed: busy
+                    ? null
+                    : () async {
+                        await widget.api.disconnectGDrive();
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        _refreshAll();
+                      },
+                child: const Text('DISCONNECT', style: TextStyle(color: Colors.redAccent)),
+              ),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('CLOSE')),
+            if (!_gdConnected)
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF1B1A18),
+                  foregroundColor: Colors.white,
+                  shape: const RoundedRectangleBorder(),
+                ),
+                onPressed: busy
+                    ? null
+                    : () async {
+                        setModalState(() {
+                          busy = true;
+                          msg = null;
+                        });
+                        try {
+                          await widget.api.connectGDrive(
+                            clientSecretsJson: jsonCtrl.text.trim().isEmpty
+                                ? null
+                                : jsonCtrl.text.trim(),
+                          );
+                          if (ctx.mounted) Navigator.pop(ctx);
+                          _refreshAll();
+                        } catch (e) {
+                          setModalState(() {
+                            busy = false;
+                            msg = e.toString().replaceFirst('Exception: ', '');
+                          });
+                        }
+                      },
+                child: busy
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                      )
+                    : const Text('SIGN IN WITH GOOGLE'),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -938,6 +1055,50 @@ class _GalleryScreenState extends State<GalleryScreen> {
               ),
             ),
           ),
+          const SizedBox(height: 10),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: InkWell(
+              onTap: _openGDriveDialog,
+              child: Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  border: Border.all(
+                    color: _gdConnected ? const Color(0xFF2E7D32) : const Color(0xFFD9D4CC),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      _gdConnected ? Icons.add_to_drive : Icons.drive_folder_upload_outlined,
+                      size: 16,
+                      color: _gdConnected ? const Color(0xFF2E7D32) : const Color(0xFF7C776F),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _gdConnected ? 'Google Drive Thumbs' : 'GDrive Thumbnails',
+                            style: GoogleFonts.montserrat(fontSize: 11, fontWeight: FontWeight.w600),
+                          ),
+                          Text(
+                            _gdConnected
+                                ? '15 GB free thumb cache'
+                                : 'Tap to connect Google Drive',
+                            style: GoogleFonts.montserrat(fontSize: 9, color: const Color(0xFF7C776F)),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
           const SizedBox(height: 22),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -1143,6 +1304,50 @@ class _GalleryScreenState extends State<GalleryScreen> {
                             widget.api.isRemote
                                 ? widget.api.baseUrl
                                 : 'Tap to connect 24/7 server',
+                            style: GoogleFonts.montserrat(fontSize: 9, color: const Color(0xFF7C776F)),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: InkWell(
+              onTap: _openGDriveDialog,
+              child: Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  border: Border.all(
+                    color: _gdConnected ? const Color(0xFF2E7D32) : const Color(0xFFD9D4CC),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      _gdConnected ? Icons.add_to_drive : Icons.drive_folder_upload_outlined,
+                      size: 16,
+                      color: _gdConnected ? const Color(0xFF2E7D32) : const Color(0xFF7C776F),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _gdConnected ? 'Google Drive Thumbs' : 'GDrive Thumbnails',
+                            style: GoogleFonts.montserrat(fontSize: 11, fontWeight: FontWeight.w600),
+                          ),
+                          Text(
+                            _gdConnected
+                                ? '15 GB free thumb cache'
+                                : 'Tap to connect Google Drive',
                             style: GoogleFonts.montserrat(fontSize: 9, color: const Color(0xFF7C776F)),
                             overflow: TextOverflow.ellipsis,
                           ),
